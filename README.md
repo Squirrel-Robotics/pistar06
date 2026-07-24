@@ -110,6 +110,40 @@ PYTHONPATH=/home/user02/zyf/value_model CUDA_VISIBLE_DEVICES=1 \
   --output outputs_jax/semantic_value_jax_v1/frame_values_and_advantages.npz
 ```
 
+## JAX Policy RL Fine-Tuning
+
+After `infer_values_jax.py` has produced `frame_values_and_advantages.npz`,
+fine-tune PI0.5 with value-guided weighted behavior cloning:
+
+```bash
+cd /home/user02/zyf/value_model
+
+PYTHONPATH=/home/user02/zyf/value_model CUDA_VISIBLE_DEVICES=5 \
+  /home/user02/miniconda3/envs/openpi/bin/python train_policy_rl_jax.py \
+  --predictions outputs_jax/semantic_value_jax_v1_10k_20260724_gpu4/frame_values_and_advantages.npz \
+  --run-name pi05_value_rl_jax_v1 \
+  --steps 5000 \
+  --batch-size 1 \
+  --trainable action_expert
+```
+
+The default objective is AWR-style:
+
+```text
+loss = sum(exp(action_advantage / beta) * pi05_action_loss) / sum(weight)
+```
+
+with clipped, mean-normalized weights. The default `--trainable action_expert`
+updates the PI0.5 action expert and action projection layers. Use
+`--trainable action_head` for a very small smoke run, or `--trainable all` only
+when there is enough memory/FSDP coverage.
+
+Policy checkpoints are saved in OpenPI format under:
+
+```text
+/mnt/data/kuavo/checkpoints/pi05_kuavo_value_rl/<run-name>/<step>/
+```
+
 ```bash
 /home/user02/miniconda3/envs/openpi/bin/python evaluate_values.py \
   --labels labels/reward_labels.npz \

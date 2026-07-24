@@ -101,9 +101,9 @@ def _parse_image(image) -> np.ndarray:
     return image
 
 
-def _sequence_item(value, index: int) -> np.ndarray:
+def _sequence_item(value, index: int, *, has_sequence: bool = True) -> np.ndarray:
     array = _to_numpy(value)
-    if array.ndim >= 1 and array.shape[0] >= index + 1:
+    if has_sequence and array.ndim >= 1 and array.shape[0] >= index + 1:
         return array[index]
     return array
 
@@ -126,15 +126,15 @@ class SplitKuavoValueInputs:
 
     def __call__(self, data: dict[str, Any]) -> dict[str, Any]:
         state_seq = data["observation.state"]
-        current_state = _sequence_item(state_seq, 0).astype(np.float32)[..., : self.state_dim]
-        next_state = _sequence_item(state_seq, 1 if self.include_next else 0).astype(np.float32)[..., : self.state_dim]
+        current_state = _sequence_item(state_seq, 0, has_sequence=self.include_next).astype(np.float32)[..., : self.state_dim]
+        next_state = _sequence_item(state_seq, 1, has_sequence=self.include_next).astype(np.float32)[..., : self.state_dim]
 
         result: dict[str, Any] = {
             "state": current_state,
             "image": {
-                "base_0_rgb": _parse_image(_sequence_item(data["observation.images.head_cam_h"], 0)),
-                "left_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_l"], 0)),
-                "right_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_r"], 0)),
+                "base_0_rgb": _parse_image(_sequence_item(data["observation.images.head_cam_h"], 0, has_sequence=self.include_next)),
+                "left_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_l"], 0, has_sequence=self.include_next)),
+                "right_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_r"], 0, has_sequence=self.include_next)),
             },
             "image_mask": {
                 "base_0_rgb": np.True_,
@@ -143,9 +143,9 @@ class SplitKuavoValueInputs:
             },
             "next_state": next_state,
             "next_image": {
-                "base_0_rgb": _parse_image(_sequence_item(data["observation.images.head_cam_h"], 1 if self.include_next else 0)),
-                "left_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_l"], 1 if self.include_next else 0)),
-                "right_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_r"], 1 if self.include_next else 0)),
+                "base_0_rgb": _parse_image(_sequence_item(data["observation.images.head_cam_h"], 1, has_sequence=self.include_next)),
+                "left_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_l"], 1, has_sequence=self.include_next)),
+                "right_wrist_0_rgb": _parse_image(_sequence_item(data["observation.images.wrist_cam_r"], 1, has_sequence=self.include_next)),
             },
             "next_image_mask": {
                 "base_0_rgb": np.True_,
@@ -242,7 +242,7 @@ def build_jax_model_config(settings: dict[str, Any], openpi):
     )
 
 
-def build_value_data_config(settings: dict[str, Any], openpi, model_config):
+def build_value_data_config(settings: dict[str, Any], openpi, model_config, *, include_next: bool = True):
     cfg = openpi.training_config
     transforms = openpi.transforms
     kuavo_policy = openpi.kuavo_policy
@@ -262,7 +262,7 @@ def build_value_data_config(settings: dict[str, Any], openpi, model_config):
     data_action_dim = int(settings.get("jax_data_action_dim", kuavo_policy.KUAVO_EEF_ACTION_DIM))
     state_dim = int(settings.get("jax_state_dim", data_action_dim))
     data_transforms = [
-        SplitKuavoValueInputs(action_dim=data_action_dim, state_dim=state_dim, include_next=True),
+        SplitKuavoValueInputs(action_dim=data_action_dim, state_dim=state_dim, include_next=include_next),
     ]
     if bool(settings.get("jax_use_delta_eef_actions", True)):
         if data_action_dim == kuavo_policy.KUAVO_JOINT_ACTION_DIM:
@@ -294,7 +294,7 @@ def build_value_data_config(settings: dict[str, Any], openpi, model_config):
 def make_value_dataset(settings: dict[str, Any], openpi, model_config, *, include_next: bool = True):
     from lerobot.common.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
 
-    data_config = build_value_data_config(settings, openpi, model_config)
+    data_config = build_value_data_config(settings, openpi, model_config, include_next=include_next)
     dataset_meta = LeRobotDatasetMetadata(settings["dataset_root"])
     next_offset = int(settings.get("jax_td_next_frame_offset", 1))
     action_horizon = int(model_config.action_horizon)
@@ -394,8 +394,9 @@ def make_value_loader(
     num_workers: int | None = None,
     drop_last: bool = True,
     framework: str = "jax",
+    include_next: bool = True,
 ):
-    dataset, data_config = make_value_dataset(settings, openpi, model_config, include_next=True)
+    dataset, data_config = make_value_dataset(settings, openpi, model_config, include_next=include_next)
     loader = ValueDataLoader(
         dataset,
         batch_size=batch_size or int(settings["batch_size"]),
@@ -453,4 +454,3 @@ def targets_from_batch(labels, batch: dict[str, Any]) -> tuple[dict[str, Any], n
         "sample_weight": jnp.asarray(sample_weight, dtype=jnp.float32)[:, None],
     }
     return targets, index
-
