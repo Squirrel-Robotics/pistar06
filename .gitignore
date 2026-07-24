@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.npz
+outputs/
+outputs_jax/
+logs/
+labels/
+*.ckpt
+*.pt
+*.pth
+.DS_Store
